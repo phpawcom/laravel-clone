@@ -1,5 +1,7 @@
 <?php
 
+use Phpawcom\LaravelClone\Support\EnvRemote;
+
 return [
 
     /*
@@ -175,18 +177,46 @@ return [
     |
     | Servers you can pull a fresh copy from. The package must be installed
     | in the remote app as well. SSH must work without a password prompt
-    | (key-based auth).
+    | (key-based auth, or a key loaded in ssh-agent).
+    |
+    | Your own ~/.ssh is used as normal: ~/.ssh/config, its keys and
+    | known_hosts. Leave 'user', 'port' and 'identity_file' out (null) to
+    | let ~/.ssh/config decide them, and 'host' can be a Host alias from it.
+    |
+    | Remotes can also come from .env without editing this file: list their
+    | names in CLONE_REMOTES and set CLONE_{NAME}_* for each, e.g.
+    |
+    |   CLONE_REMOTES=production
+    |   CLONE_PRODUCTION_HOST=server.example.com    # or a ~/.ssh/config alias
+    |   CLONE_PRODUCTION_PATH=/home/cpuser/app
+    |   CLONE_PRODUCTION_USER=cpuser                # optional
+    |   CLONE_PRODUCTION_PORT=22                    # optional
+    |   CLONE_PRODUCTION_PHP=/opt/cpanel/ea-php83/root/usr/bin/php
+    |   CLONE_PRODUCTION_IDENTITY_FILE=~/.ssh/id_ed25519
+    |   CLONE_PRODUCTION_SSH_CONFIG=~/.ssh/config   # optional -F file
+    |   CLONE_PRODUCTION_CONNECTION=mysql           # remote DB connection
+    |   CLONE_PRODUCTION_TRANSFER=scp               # scp | rsync
+    |   CLONE_PRODUCTION_SSH_OPTIONS="-o StrictHostKeyChecking=accept-new"
+    |
+    | Remotes defined in the array below win over .env remotes of the
+    | same name. 'default_remote' (CLONE_REMOTE) is the one clone:pull uses
+    | when you don't name one; with a single remote, that one is used.
     |
     */
 
+    'default_remote' => env('CLONE_REMOTE'),
+
     'remotes' => [
+        ...EnvRemote::all(env('CLONE_REMOTES')),
+
         // 'production' => [
-        //     'host' => 'server.example.com',
-        //     'user' => 'cpuser',
-        //     'port' => 22,
+        //     'host' => 'server.example.com',            // or a Host alias from ~/.ssh/config
+        //     'user' => 'cpuser',                        // null: from ~/.ssh/config or your local user
+        //     'port' => 22,                              // null: from ~/.ssh/config or 22
         //     'path' => '/home/cpuser/app',              // remote Laravel root
         //     'php' => '/opt/cpanel/ea-php83/root/usr/bin/php',
-        //     'identity_file' => null,                   // e.g. ~/.ssh/id_ed25519
+        //     'identity_file' => null,                   // null: ~/.ssh/config or your default keys
+        //     'ssh_config' => null,                      // another ssh config file (-F)
         //     'connection' => null,                      // remote DB connection
         //     'ssh_options' => [],                       // e.g. ['-o', 'StrictHostKeyChecking=accept-new']
         //     'transfer' => 'scp',                       // scp | rsync

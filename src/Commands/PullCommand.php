@@ -11,13 +11,14 @@ use Throwable;
 class PullCommand extends CloneCommand
 {
     protected $signature = 'clone:pull
-        {remote : A remote name from clone.remotes, or user@host:/path/to/app}
+        {remote? : A remote name from clone.remotes, or [user@]host:/path/to/app (default: clone.default_remote)}
         {--storage : Include storage files}
         {--connection= : Local database connection to restore into}
         {--remote-connection= : Database connection to back up on the remote}
-        {--port= : SSH port (ad-hoc remotes)}
-        {--php= : PHP binary on the remote (ad-hoc remotes)}
-        {--identity= : SSH private key file (ad-hoc remotes)}
+        {--port= : SSH port (overrides the configured one)}
+        {--php= : PHP binary on the remote}
+        {--identity= : SSH private key file}
+        {--ssh-config= : SSH config file to use instead of ~/.ssh/config}
         {--migrate : Run migrations after restoring}
         {--sanitize : Run the configured sanitizers}
         {--no-sanitize : Do not run sanitizers even if enabled in config}
@@ -40,7 +41,7 @@ class PullCommand extends CloneCommand
         }
 
         $withStorage = (bool) $this->option('storage');
-        $target = sprintf('%s@%s:%s', $remote['user'], $remote['host'], $remote['path']);
+        $target = $this->destination($remote).':'.$remote['path'];
 
         if (! $this->option('force')) {
             if (! $this->input->isInteractive()) {
@@ -113,37 +114,58 @@ class PullCommand extends CloneCommand
     /** @return array<string, mixed> */
     private function remote(): array
     {
-        $name = (string) $this->argument('remote');
         $remotes = (array) config('clone.remotes', []);
+        $name = (string) ($this->argument('remote') ?: $this->defaultRemote($remotes));
 
         if (isset($remotes[$name])) {
-            $remote = $remotes[$name] + ['label' => $name];
-        } elseif (preg_match('/^(?<user>[^@\s]+)@(?<host>[^:\s]+):(?<path>\/.+)$/', $name, $m)) {
-            $remote = ['user' => $m['user'], 'host' => $m['host'], 'path' => $m['path'], 'label' => $m['host']];
+            $remote = (array) $remotes[$name] + ['label' => $name];
+        } elseif (preg_match('/^(?:(?<user>[^@\s]+)@)?(?<host>[^@:\s]+):(?<path>\/.+)$/', $name, $m)) {
+            $remote = ['user' => $m['user'] ?: null, 'host' => $m['host'], 'path' => $m['path'], 'label' => $m['host']];
         } else {
             $known = $remotes ? implode(', ', array_keys($remotes)) : 'none configured';
 
-            throw new CloneException("Unknown remote [{$name}] ({$known}). Use a name from clone.remotes or user@host:/path/to/app.");
+            throw new CloneException("Unknown remote [{$name}] ({$known}). Use a name from clone.remotes or [user@]host:/path/to/app.");
         }
 
-        foreach (['host', 'user', 'path'] as $key) {
+        foreach (['host' => 'HOST', 'path' => 'PATH'] as $key => $suffix) {
             if (empty($remote[$key])) {
-                throw new CloneException("Remote [{$name}] is missing '{$key}'.");
+                $hint = isset($remote['env_prefix']) ? " Set {$remote['env_prefix']}{$suffix} in .env." : '';
+
+                throw new CloneException("Remote [{$name}] is missing '{$key}'.{$hint}");
             }
         }
 
+        $port = $this->option('port') ?: ($remote['port'] ?? null);
+
         return [
             'host' => $remote['host'],
-            'user' => $remote['user'],
+            'user' => ($remote['user'] ?? null) ?: null,
             'path' => rtrim($remote['path'], '/'),
             'label' => $remote['label'],
-            'port' => (int) ($this->option('port') ?: ($remote['port'] ?? 22)),
-            'php' => $this->option('php') ?: ($remote['php'] ?? 'php'),
-            'identity_file' => $this->option('identity') ?: ($remote['identity_file'] ?? null),
+            'port' => $port ? (int) $port : null,
+            'php' => $this->option('php') ?: ($remote['php'] ?? null) ?: 'php',
+            'identity_file' => $this->option('identity') ?: ($remote['identity_file'] ?? null) ?: null,
+            'ssh_config' => $this->option('ssh-config') ?: ($remote['ssh_config'] ?? null) ?: null,
             'connection' => $this->option('remote-connection') ?: ($remote['connection'] ?? null),
             'ssh_options' => (array) ($remote['ssh_options'] ?? []),
-            'transfer' => $remote['transfer'] ?? 'scp',
+            'transfer' => ($remote['transfer'] ?? null) ?: 'scp',
         ];
+    }
+
+    /** @param  array<string, mixed>  $remotes */
+    private function defaultRemote(array $remotes): string
+    {
+        if ($default = config('clone.default_remote')) {
+            return (string) $default;
+        }
+
+        if (count($remotes) === 1) {
+            return (string) array_key_first($remotes);
+        }
+
+        throw new CloneException($remotes
+            ? 'Several remotes are configured ('.implode(', ', array_keys($remotes)).'): name one, or set CLONE_REMOTE in .env.'
+            : 'No remote given and none configured. Pass [user@]host:/path/to/app, or set CLONE_REMOTES in .env (see config/clone.php).');
     }
 
     /** @param  array<string, mixed>  $remote */
@@ -179,7 +201,7 @@ class PullCommand extends CloneCommand
     /** @param  array<string, mixed>  $remote */
     private function download(array $remote, string $remoteAbsolute, string $local): void
     {
-        $source = $remote['user'].'@'.$remote['host'].':'.$remoteAbsolute;
+        $source = $this->destination($remote).':'.$remoteAbsolute;
 
         if ($remote['transfer'] === 'rsync') {
             $rsync = Shell::find(['rsync'], config('clone.binaries.rsync'));
@@ -191,13 +213,9 @@ class PullCommand extends CloneCommand
         }
 
         $scp = Shell::find(['scp'], config('clone.binaries.scp'));
-        $command = [$scp, '-q', '-P', (string) $remote['port'], '-o', 'BatchMode=yes'];
+        $command = [$scp, '-q', ...$this->sshFlags($remote, '-P')];
 
-        if ($remote['identity_file']) {
-            $command = [...$command, '-i', $this->expandHome($remote['identity_file'])];
-        }
-
-        Shell::run([...$command, ...$remote['ssh_options'], $source, $local], [], $this->timeout());
+        Shell::run([...$command, $source, $local], [], $this->timeout());
     }
 
     /** @param  array<string, mixed>  $remote */
@@ -218,18 +236,41 @@ class PullCommand extends CloneCommand
     {
         $command = [
             Shell::find(['ssh'], config('clone.binaries.ssh')),
-            '-p', (string) $remote['port'],
-            '-o', 'BatchMode=yes',
-            '-o', 'ConnectTimeout=20',
+            ...$this->sshFlags($remote, '-p'),
         ];
 
-        if ($remote['identity_file']) {
-            $command = [...$command, '-i', $this->expandHome($remote['identity_file'])];
+        return $withDestination ? [...$command, $this->destination($remote)] : $command;
+    }
+
+    /**
+     * Options shared by ssh and scp. Anything left null falls back to ~/.ssh/config and ssh's defaults.
+     *
+     * @param  array<string, mixed>  $remote
+     * @return array<int, string>
+     */
+    private function sshFlags(array $remote, string $portFlag): array
+    {
+        $flags = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20'];
+
+        if ($remote['ssh_config']) {
+            $flags = [...$flags, '-F', $this->expandHome($remote['ssh_config'])];
         }
 
-        $command = [...$command, ...$remote['ssh_options']];
+        if ($remote['port']) {
+            $flags = [...$flags, $portFlag, (string) $remote['port']];
+        }
 
-        return $withDestination ? [...$command, $remote['user'].'@'.$remote['host']] : $command;
+        if ($remote['identity_file']) {
+            $flags = [...$flags, '-i', $this->expandHome($remote['identity_file'])];
+        }
+
+        return [...$flags, ...array_map('strval', $remote['ssh_options'])];
+    }
+
+    /** @param  array<string, mixed>  $remote */
+    private function destination(array $remote): string
+    {
+        return ($remote['user'] ? $remote['user'].'@' : '').$remote['host'];
     }
 
     private function expandHome(string $path): string

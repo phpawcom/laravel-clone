@@ -127,8 +127,40 @@ What happens:
 
 Creates a backup on a remote server over SSH, downloads it, removes the temporary file from the remote and restores it locally.
 
+```bash
+php artisan clone:pull                                   # the default remote
+php artisan clone:pull production --storage --sanitize   # a named remote
+php artisan clone:pull myserver:/home/cpuser/app          # a ~/.ssh/config Host alias
+php artisan clone:pull cpuser@server.example.com:/home/cpuser/app --port=2222 --php=php8.3
+```
+
+It accepts the same restore options as `clone:restore`, plus `--remote-connection=`, `--delete-archive`, `--port=`, `--php=`, `--identity=` and `--ssh-config=`.
+
+#### Remotes in `.env`
+
+You can set up remotes in `.env` without publishing the config. List their names in `CLONE_REMOTES`, then set `CLONE_{NAME}_*` for each one:
+
+```dotenv
+CLONE_REMOTES=production            # comma-separated: production,staging
+CLONE_REMOTE=production             # default for `clone:pull` with no argument
+
+CLONE_PRODUCTION_HOST=server.example.com   # or a Host alias from ~/.ssh/config
+CLONE_PRODUCTION_PATH=/home/cpuser/app     # remote Laravel root
+CLONE_PRODUCTION_USER=cpuser               # optional
+CLONE_PRODUCTION_PORT=22                   # optional
+CLONE_PRODUCTION_PHP=/opt/cpanel/ea-php83/root/usr/bin/php
+CLONE_PRODUCTION_IDENTITY_FILE=~/.ssh/id_ed25519   # optional
+CLONE_PRODUCTION_SSH_CONFIG=                # optional: another ssh config file (-F)
+CLONE_PRODUCTION_CONNECTION=                # optional: remote DB connection
+CLONE_PRODUCTION_TRANSFER=scp               # scp | rsync (resumable; needs rsync on both ends)
+CLONE_PRODUCTION_SSH_OPTIONS="-o StrictHostKeyChecking=accept-new"
+```
+
+Only `HOST` and `PATH` are required. With a single remote, `CLONE_REMOTE` isn't needed. The values are read when the config loads, so `php artisan config:cache` keeps working.
+
+#### Remotes in `config/clone.php`
+
 ```php
-// config/clone.php
 'remotes' => [
     'production' => [
         'host' => 'server.example.com',
@@ -137,17 +169,33 @@ Creates a backup on a remote server over SSH, downloads it, removes the temporar
         'path' => '/home/cpuser/app',
         'php' => '/opt/cpanel/ea-php83/root/usr/bin/php',
         'identity_file' => '~/.ssh/id_ed25519',
-        'transfer' => 'scp', // or 'rsync' (resumable; needs rsync on both ends)
+        'transfer' => 'scp', // or 'rsync'
     ],
 ],
 ```
 
-```bash
-php artisan clone:pull production --storage --sanitize
-php artisan clone:pull cpuser@server.example.com:/home/cpuser/app --port=2222 --php=php8.3   # ad-hoc
+A remote defined here wins over a `.env` remote with the same name. If you published the config before `.env` remotes existed, add `...Phpawcom\LaravelClone\Support\EnvRemote::all(env('CLONE_REMOTES')),` at the top of `remotes` and add `'default_remote' => env('CLONE_REMOTE'),` above `remotes`.
+
+#### Using your `~/.ssh`
+
+`clone:pull` runs your system's `ssh`/`scp` as the user who runs Artisan, so `~/.ssh/config`, your keys, `ssh-agent` and `~/.ssh/known_hosts` all apply. Leave `user`, `port` and `identity_file` out and SSH takes them from `~/.ssh/config`:
+
+```sshconfig
+# ~/.ssh/config
+Host myserver
+    HostName server.example.com
+    User cpuser
+    Port 2222
+    IdentityFile ~/.ssh/id_ed25519
 ```
 
-It accepts the same restore options as `clone:restore`, plus `--remote-connection=` and `--delete-archive`. SSH runs with `BatchMode=yes`, so set up key-based auth first. Run `ssh cpuser@server.example.com` once by hand to accept the host key.
+```dotenv
+CLONE_REMOTES=production
+CLONE_PRODUCTION_HOST=myserver
+CLONE_PRODUCTION_PATH=/home/cpuser/app
+```
+
+Anything you set explicitly (in `.env`, the config or an option) overrides `~/.ssh/config`. SSH runs with `BatchMode=yes`, so it never stops at a prompt: use a key without a passphrase or load it into `ssh-agent`, and run `ssh myserver` once by hand to accept the host key.
 
 ### `clone:list`
 
