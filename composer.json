@@ -1,0 +1,34 @@
+{
+    "name": "phpawcom/laravel-clone",
+    "description": "Back up, restore and clone a Laravel app's database (and optionally storage) between servers with Artisan commands.",
+    "keywords": ["laravel", "backup", "restore", "clone", "database", "mysqldump", "pg_dump", "storage", "ssh"],
+    "license": "MIT",
+    "type": "library",
+    "authors": [
+        {
+            "name": "Abdulaziz",
+            "homepage": "https://github.com/phpawcom"
+        }
+    ],
+    "require": {
+        "php": "^8.2",
+        "illuminate/console": "^11.0|^12.0|^13.0",
+        "illuminate/database": "^11.0|^12.0|^13.0",
+        "illuminate/support": "^11.0|^12.0|^13.0",
+        "symfony/process": "^7.0|^8.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Phpawcom\\LaravelClone\\": "src/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Phpawcom\\LaravelClone\\CloneServiceProvider"
+            ]
+        }
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}
