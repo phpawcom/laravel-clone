@@ -1,5 +1,9 @@
 # Laravel Clone
 
+[![Latest Version on Packagist](https://img.shields.io/packagist/v/phpawcom/laravel-clone.svg)](https://packagist.org/packages/phpawcom/laravel-clone)
+[![Total Downloads](https://img.shields.io/packagist/dt/phpawcom/laravel-clone.svg)](https://packagist.org/packages/phpawcom/laravel-clone)
+[![License](https://img.shields.io/packagist/l/phpawcom/laravel-clone.svg)](LICENSE)
+
 Back up, restore and clone a Laravel app's **database** — and optionally its **storage files** — between servers, with four Artisan commands.
 
 > **Written by Claude.** This package, including all of its code and documentation, was written entirely by [Claude](https://www.anthropic.com/claude), Anthropic's AI model. Review it as you would any third-party code, and test backups and restores on a non-production copy before you rely on them.
@@ -24,40 +28,17 @@ Requires PHP 8.2+, Laravel 11, 12 or 13, and `bash`, `tar` and `gzip` on the ser
 
 Install it in **every app you want to clone from or to**: `clone:pull` runs `clone:backup` on the remote server, so the package must be there too.
 
-### 1. Add the GitHub repository
+### 1. Require the package
 
-The package is installed straight from GitHub (it is not on Packagist yet). In your app's root folder:
-
-```bash
-composer config repositories.laravel-clone vcs https://github.com/phpawcom/laravel-clone
-```
-
-This adds the following to your `composer.json`:
-
-```json
-"repositories": {
-    "laravel-clone": {
-        "type": "vcs",
-        "url": "https://github.com/phpawcom/laravel-clone"
-    }
-}
-```
-
-If the repository is private, Composer needs a GitHub token with read access to it. Create one at <https://github.com/settings/tokens> and register it once per machine (on a server, run this as the user that runs Composer):
+The package is on [Packagist](https://packagist.org/packages/phpawcom/laravel-clone). In your app's root folder:
 
 ```bash
-composer config --global github-oauth.github.com <your-token>
-```
-
-### 2. Require the package
-
-```bash
-composer require phpawcom/laravel-clone:^1.0
+composer require phpawcom/laravel-clone
 ```
 
 Laravel discovers the service provider automatically; there is nothing to register.
 
-### 3. Publish the config (optional)
+### 2. Publish the config (optional)
 
 ```bash
 php artisan vendor:publish --tag=clone-config
@@ -65,7 +46,7 @@ php artisan vendor:publish --tag=clone-config
 
 This creates `config/clone.php`, where you define remotes for `clone:pull`, tables whose rows to skip, storage paths, retention and sanitizers. The defaults work without it.
 
-### 4. Check it works
+### 3. Check it works
 
 ```bash
 php artisan list clone     # shows clone:backup, clone:restore, clone:pull, clone:list
@@ -78,7 +59,7 @@ php artisan clone:backup   # creates your first archive in storage/app/clones
 composer update phpawcom/laravel-clone
 ```
 
-Releases are listed on the [GitHub releases page](https://github.com/phpawcom/laravel-clone/releases).
+Releases are listed on [Packagist](https://packagist.org/packages/phpawcom/laravel-clone) and the [GitHub releases page](https://github.com/phpawcom/laravel-clone/releases).
 
 ## Commands
 
