@@ -177,7 +177,8 @@ return [
     |
     | Servers you can pull a fresh copy from. The package must be installed
     | in the remote app as well. SSH must work without a password prompt
-    | (key-based auth, or a key loaded in ssh-agent).
+    | (key-based auth, or a key loaded in ssh-agent), unless 'ssh_prompt' is
+    | on: then SSH asks for the password or key passphrase once per pull.
     |
     | Your own ~/.ssh is used as normal: ~/.ssh/config, its keys and
     | known_hosts. Leave 'user', 'port' and 'identity_file' out (null) to
@@ -197,6 +198,7 @@ return [
     |   CLONE_PRODUCTION_CONNECTION=mysql           # remote DB connection
     |   CLONE_PRODUCTION_TRANSFER=scp               # scp | rsync
     |   CLONE_PRODUCTION_SSH_OPTIONS="-o StrictHostKeyChecking=accept-new"
+    |   CLONE_PRODUCTION_SSH_PROMPT=false           # true: SSH may ask for a password
     |
     | Remotes defined in the array below win over .env remotes of the
     | same name. 'default_remote' (CLONE_REMOTE) is the one clone:pull uses
@@ -219,6 +221,7 @@ return [
         //     'ssh_config' => null,                      // another ssh config file (-F)
         //     'connection' => null,                      // remote DB connection
         //     'ssh_options' => [],                       // e.g. ['-o', 'StrictHostKeyChecking=accept-new']
+        //     'ssh_prompt' => false,                     // true: ask for a password/passphrase once per pull
         //     'transfer' => 'scp',                       // scp | rsync
         // ],
     ],

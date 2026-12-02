@@ -35,7 +35,7 @@ class Shell
             $details = trim($process->getErrorOutput()) ?: trim($process->getOutput());
 
             throw new CloneException(sprintf(
-                "Command failed (exit %s): %s%s",
+                'Command failed (exit %s): %s%s',
                 $process->getExitCode(),
                 self::display($command),
                 $details !== '' ? "\n".self::tail($details) : '',
@@ -43,6 +43,26 @@ class Shell
         }
 
         return $process;
+    }
+
+    /**
+     * Run a command attached to the user's terminal, so it can prompt (e.g. for an SSH password).
+     *
+     * @param  array<int, string>  $command
+     */
+    public static function interactive(array $command, ?float $timeout = null): void
+    {
+        if (! Process::isTtySupported()) {
+            throw new CloneException('This needs an interactive terminal (TTY), e.g. for SSH password prompts.');
+        }
+
+        $process = new Process($command, null, null, null, $timeout);
+        $process->setTty(true);
+        $process->run();
+
+        if (! $process->isSuccessful()) {
+            throw new CloneException(sprintf('Command failed (exit %s): %s', $process->getExitCode(), self::display($command)));
+        }
     }
 
     /**
@@ -76,7 +96,7 @@ class Shell
             return $configured;
         }
 
-        $finder = new ExecutableFinder();
+        $finder = new ExecutableFinder;
 
         foreach ($candidates as $name) {
             if ($path = $finder->find($name, null, ['/usr/local/bin', '/usr/bin', '/bin', '/opt/homebrew/bin'])) {

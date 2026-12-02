@@ -2,9 +2,6 @@
 
 namespace Phpawcom\LaravelClone\Commands;
 
-use Phpawcom\LaravelClone\Support\Archive;
-use Throwable;
-
 class ListCommand extends CloneCommand
 {
     protected $signature = 'clone:list';
@@ -21,23 +18,18 @@ class ListCommand extends CloneCommand
             return self::SUCCESS;
         }
 
-        $rows = [];
+        $rows = array_map(function (string $file) {
+            $archive = $this->describeArchive($file);
 
-        foreach ($archives as $file) {
-            try {
-                $m = Archive::readManifest($file);
-                $rows[] = [
-                    basename($file),
-                    $m['created_at'] ?? '',
-                    ($m['app']['env'] ?? '?').' @ '.($m['app']['host'] ?? '?'),
-                    ($m['database']['name'] ?? '?').' ('.($m['database']['driver'] ?? '?').')',
-                    ($m['storage']['included'] ?? false) ? 'yes' : 'no',
-                    $this->humanSize((int) filesize($file)),
-                ];
-            } catch (Throwable) {
-                $rows[] = [basename($file), '—', 'unreadable', '', '', $this->humanSize((int) filesize($file))];
-            }
-        }
+            return [
+                $archive['name'],
+                $archive['created'],
+                $archive['source'],
+                $archive['database'],
+                $archive['readable'] ? ($archive['storage'] ? 'yes' : 'no') : '',
+                $archive['size'],
+            ];
+        }, $archives);
 
         $this->table(['Archive', 'Created', 'Source', 'Database', 'Storage', 'Size'], $rows);
         $this->line('  <fg=gray>'.$this->clonesPath().'</>');

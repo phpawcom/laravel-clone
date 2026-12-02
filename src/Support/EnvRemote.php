@@ -20,6 +20,7 @@ class EnvRemote
         'connection' => 'CONNECTION',
         'transfer' => 'TRANSFER',
         'ssh_options' => 'SSH_OPTIONS',
+        'ssh_prompt' => 'SSH_PROMPT',
     ];
 
     /**
@@ -63,6 +64,7 @@ class EnvRemote
 
             $remote[$key] = match ($key) {
                 'port' => (int) $value,
+                'ssh_prompt' => filter_var($value, FILTER_VALIDATE_BOOLEAN),
                 'ssh_options' => preg_split('/\s+/', trim((string) $value)) ?: [],
                 default => (string) $value,
             };

@@ -26,6 +26,7 @@ class CloneServiceProvider extends ServiceProvider
             Commands\RestoreCommand::class,
             Commands\PullCommand::class,
             Commands\ListCommand::class,
+            Commands\WizardCommand::class,
         ]);
     }
 }

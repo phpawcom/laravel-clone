@@ -13,6 +13,7 @@ php artisan clone:backup --storage            # archive DB + storage/app
 php artisan clone:restore --storage           # restore the latest archive
 php artisan clone:pull production --storage   # copy production into this server over SSH
 php artisan clone:list                        # see what you have
+php artisan clone                             # guided menu for all of the above
 ```
 
 - **MySQL / MariaDB, PostgreSQL and SQLite**
@@ -62,6 +63,16 @@ composer update phpawcom/laravel-clone
 Releases are listed on [Packagist](https://packagist.org/packages/phpawcom/laravel-clone) and the [GitHub releases page](https://github.com/phpawcom/laravel-clone/releases).
 
 ## Commands
+
+### `clone` (interactive)
+
+```bash
+php artisan clone
+```
+
+A guided menu for everything below: pick **pull**, **backup**, **restore** or **list**, then answer a few questions with the arrow keys. Pull offers your configured remotes (or lets you type `[user@]host:/path`), restore lists your archives with their source, database, size and whether they include storage.
+
+Before it runs, it prints the equivalent command, for example `php artisan clone:pull production --storage --ssh-prompt`, so you can reuse it in scripts. Pull and restore always ask for a final confirmation. The wizard only collects your answers and then runs the matching `clone:*` command, so both behave exactly the same.
 
 ### `clone:backup`
 
@@ -115,7 +126,7 @@ php artisan clone:pull myserver:/home/cpuser/app          # a ~/.ssh/config Host
 php artisan clone:pull cpuser@server.example.com:/home/cpuser/app --port=2222 --php=php8.3
 ```
 
-It accepts the same restore options as `clone:restore`, plus `--remote-connection=`, `--delete-archive`, `--port=`, `--php=`, `--identity=` and `--ssh-config=`.
+It accepts the same restore options as `clone:restore`, plus `--remote-connection=`, `--delete-archive`, `--port=`, `--php=`, `--identity=`, `--ssh-config=` and `--ssh-prompt`.
 
 #### Remotes in `.env`
 
@@ -135,6 +146,7 @@ CLONE_PRODUCTION_SSH_CONFIG=                # optional: another ssh config file 
 CLONE_PRODUCTION_CONNECTION=                # optional: remote DB connection
 CLONE_PRODUCTION_TRANSFER=scp               # scp | rsync (resumable; needs rsync on both ends)
 CLONE_PRODUCTION_SSH_OPTIONS="-o StrictHostKeyChecking=accept-new"
+CLONE_PRODUCTION_SSH_PROMPT=false           # true: SSH may ask for a password or passphrase
 ```
 
 Only `HOST` and `PATH` are required. With a single remote, `CLONE_REMOTE` isn't needed. The values are read when the config loads, so `php artisan config:cache` keeps working.
@@ -151,6 +163,7 @@ Only `HOST` and `PATH` are required. With a single remote, `CLONE_REMOTE` isn't 
         'php' => '/opt/cpanel/ea-php83/root/usr/bin/php',
         'identity_file' => '~/.ssh/id_ed25519',
         'transfer' => 'scp', // or 'rsync'
+        'ssh_prompt' => false, // true: SSH may ask for a password or passphrase
     ],
 ],
 ```
@@ -176,7 +189,17 @@ CLONE_PRODUCTION_HOST=myserver
 CLONE_PRODUCTION_PATH=/home/cpuser/app
 ```
 
-Anything you set explicitly (in `.env`, the config or an option) overrides `~/.ssh/config`. SSH runs with `BatchMode=yes`, so it never stops at a prompt: use a key without a passphrase or load it into `ssh-agent`, and run `ssh myserver` once by hand to accept the host key.
+Anything you set explicitly (in `.env`, the config or an option) overrides `~/.ssh/config`. Run `ssh myserver` once by hand to accept the host key.
+
+#### Passwords and key passphrases
+
+By default SSH runs with `BatchMode=yes`, so it never stops at a prompt: use a key without a passphrase, or load it into `ssh-agent`. If the server needs a password, or your key has a passphrase, use `--ssh-prompt` (or `ssh_prompt` / `CLONE_{NAME}_SSH_PROMPT=true`):
+
+```bash
+php artisan clone:pull production --ssh-prompt
+```
+
+`clone:pull` then opens one SSH connection in your terminal, where you type the password once. The remote backup, the download and the cleanup all reuse that connection (SSH connection sharing, `ControlMaster`), and it is closed at the end. This needs an interactive terminal, so don't use it in cron or CI.
 
 ### `clone:list`
 

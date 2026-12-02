@@ -19,6 +19,7 @@ class PullCommand extends CloneCommand
         {--php= : PHP binary on the remote}
         {--identity= : SSH private key file}
         {--ssh-config= : SSH config file to use instead of ~/.ssh/config}
+        {--ssh-prompt : Let SSH ask for a password or key passphrase (asked once per pull)}
         {--migrate : Run migrations after restoring}
         {--sanitize : Run the configured sanitizers}
         {--no-sanitize : Do not run sanitizers even if enabled in config}
@@ -29,6 +30,12 @@ class PullCommand extends CloneCommand
         {--force : Do not ask for confirmation}';
 
     protected $description = 'Back up a remote server over SSH, download the archive and restore it here';
+
+    /** An ad-hoc remote: [user@]host:/absolute/path/to/app */
+    public const AD_HOC_REMOTE = '/^(?:(?<user>[^@\s]+)@)?(?<host>[^@:\s]+):(?<path>\/.+)$/';
+
+    /** Socket of the shared SSH connection opened for --ssh-prompt; null when not used. */
+    private ?string $controlPath = null;
 
     public function handle(): int
     {
@@ -41,7 +48,7 @@ class PullCommand extends CloneCommand
         }
 
         $withStorage = (bool) $this->option('storage');
-        $target = $this->destination($remote).':'.$remote['path'];
+        $target = $this->remoteTarget($remote).':'.$remote['path'];
 
         if (! $this->option('force')) {
             if (! $this->input->isInteractive()) {
@@ -76,7 +83,15 @@ class PullCommand extends CloneCommand
             now()->format('Ymd-His'),
         ]).Archive::EXTENSION;
 
+        $connected = false;
+
         try {
+            if ($remote['ssh_prompt']) {
+                $this->openSharedConnection($remote);
+            }
+
+            $connected = true;
+
             $this->components->info("Creating archive on {$target}");
             $this->remoteBackup($remote, $remoteFile, $withStorage);
 
@@ -88,7 +103,11 @@ class PullCommand extends CloneCommand
 
             return self::FAILURE;
         } finally {
-            $this->removeRemote($remote, $remoteAbsolute);
+            if ($connected) {
+                $this->removeRemote($remote, $remoteAbsolute);
+            }
+
+            $this->closeSharedConnection($remote);
         }
 
         $code = $this->call('clone:restore', array_filter([
@@ -114,12 +133,14 @@ class PullCommand extends CloneCommand
     /** @return array<string, mixed> */
     private function remote(): array
     {
-        $remotes = (array) config('clone.remotes', []);
-        $name = (string) ($this->argument('remote') ?: $this->defaultRemote($remotes));
+        $remotes = $this->configuredRemotes();
+        $name = (string) ($this->argument('remote') ?: $this->defaultRemoteName() ?: throw new CloneException($remotes
+            ? 'Several remotes are configured ('.implode(', ', array_keys($remotes)).'): name one, or set CLONE_REMOTE in .env.'
+            : 'No remote given and none configured. Pass [user@]host:/path/to/app, or set CLONE_REMOTES in .env (see config/clone.php).'));
 
         if (isset($remotes[$name])) {
-            $remote = (array) $remotes[$name] + ['label' => $name];
-        } elseif (preg_match('/^(?:(?<user>[^@\s]+)@)?(?<host>[^@:\s]+):(?<path>\/.+)$/', $name, $m)) {
+            $remote = $remotes[$name] + ['label' => $name];
+        } elseif (preg_match(self::AD_HOC_REMOTE, $name, $m)) {
             $remote = ['user' => $m['user'] ?: null, 'host' => $m['host'], 'path' => $m['path'], 'label' => $m['host']];
         } else {
             $known = $remotes ? implode(', ', array_keys($remotes)) : 'none configured';
@@ -148,24 +169,9 @@ class PullCommand extends CloneCommand
             'ssh_config' => $this->option('ssh-config') ?: ($remote['ssh_config'] ?? null) ?: null,
             'connection' => $this->option('remote-connection') ?: ($remote['connection'] ?? null),
             'ssh_options' => (array) ($remote['ssh_options'] ?? []),
+            'ssh_prompt' => $this->option('ssh-prompt') || filter_var($remote['ssh_prompt'] ?? false, FILTER_VALIDATE_BOOLEAN),
             'transfer' => ($remote['transfer'] ?? null) ?: 'scp',
         ];
-    }
-
-    /** @param  array<string, mixed>  $remotes */
-    private function defaultRemote(array $remotes): string
-    {
-        if ($default = config('clone.default_remote')) {
-            return (string) $default;
-        }
-
-        if (count($remotes) === 1) {
-            return (string) array_key_first($remotes);
-        }
-
-        throw new CloneException($remotes
-            ? 'Several remotes are configured ('.implode(', ', array_keys($remotes)).'): name one, or set CLONE_REMOTE in .env.'
-            : 'No remote given and none configured. Pass [user@]host:/path/to/app, or set CLONE_REMOTES in .env (see config/clone.php).');
     }
 
     /** @param  array<string, mixed>  $remote */
@@ -201,7 +207,7 @@ class PullCommand extends CloneCommand
     /** @param  array<string, mixed>  $remote */
     private function download(array $remote, string $remoteAbsolute, string $local): void
     {
-        $source = $this->destination($remote).':'.$remoteAbsolute;
+        $source = $this->remoteTarget($remote).':'.$remoteAbsolute;
 
         if ($remote['transfer'] === 'rsync') {
             $rsync = Shell::find(['rsync'], config('clone.binaries.rsync'));
@@ -239,7 +245,7 @@ class PullCommand extends CloneCommand
             ...$this->sshFlags($remote, '-p'),
         ];
 
-        return $withDestination ? [...$command, $this->destination($remote)] : $command;
+        return $withDestination ? [...$command, $this->remoteTarget($remote)] : $command;
     }
 
     /**
@@ -251,6 +257,10 @@ class PullCommand extends CloneCommand
     private function sshFlags(array $remote, string $portFlag): array
     {
         $flags = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20'];
+
+        if ($this->controlPath) {
+            $flags = [...$flags, '-o', 'ControlMaster=no', '-o', 'ControlPath='.$this->controlPath];
+        }
 
         if ($remote['ssh_config']) {
             $flags = [...$flags, '-F', $this->expandHome($remote['ssh_config'])];
@@ -267,10 +277,51 @@ class PullCommand extends CloneCommand
         return [...$flags, ...array_map('strval', $remote['ssh_options'])];
     }
 
-    /** @param  array<string, mixed>  $remote */
-    private function destination(array $remote): string
+    /**
+     * Open one SSH connection in the terminal so the user can type a password or passphrase once.
+     * Every later ssh/scp/rsync call reuses it through the control socket, without prompting.
+     *
+     * @param  array<string, mixed>  $remote
+     */
+    private function openSharedConnection(array $remote): void
     {
-        return ($remote['user'] ? $remote['user'].'@' : '').$remote['host'];
+        $dir = strlen(sys_get_temp_dir()) < 40 ? rtrim(sys_get_temp_dir(), '/') : '/tmp';
+        $this->controlPath = $dir.'/laravel-clone-'.Str::lower(Str::random(10));
+
+        $this->components->info('Connecting to '.$this->remoteTarget($remote).' (SSH may ask for a password or passphrase)');
+
+        try {
+            // ssh keeps the first value it sees for an option, so these override the BatchMode=yes in sshFlags().
+            Shell::interactive([
+                Shell::find(['ssh'], config('clone.binaries.ssh')),
+                '-o', 'BatchMode=no',
+                '-o', 'ControlMaster=yes',
+                '-o', 'ControlPersist=600',
+                '-f', '-N',
+                ...$this->sshFlags($remote, '-p'),
+                $this->remoteTarget($remote),
+            ], 300);
+        } catch (Throwable $e) {
+            $this->controlPath = null;
+
+            throw new CloneException('Could not connect over SSH: '.$e->getMessage());
+        }
+    }
+
+    /** @param  array<string, mixed>  $remote */
+    private function closeSharedConnection(array $remote): void
+    {
+        if (! $this->controlPath) {
+            return;
+        }
+
+        try {
+            Shell::run([...$this->ssh($remote, false), '-O', 'exit', $this->remoteTarget($remote)], [], 30, null, [0, 255]);
+        } catch (Throwable) {
+            // The connection closes by itself after ControlPersist anyway.
+        } finally {
+            $this->controlPath = null;
+        }
     }
 
     private function expandHome(string $path): string

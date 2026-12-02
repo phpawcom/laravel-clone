@@ -6,6 +6,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 use Phpawcom\LaravelClone\Support\Archive;
+use Throwable;
 
 abstract class CloneCommand extends Command
 {
@@ -26,7 +27,9 @@ abstract class CloneCommand extends Command
 
     protected function connectionName(): string
     {
-        return (string) ($this->option('connection') ?: config('clone.connection') ?: config('database.default'));
+        $option = $this->hasOption('connection') ? $this->option('connection') : null;
+
+        return (string) ($option ?: config('clone.connection') ?: config('database.default'));
     }
 
     protected function timeout(): ?float
@@ -68,6 +71,68 @@ abstract class CloneCommand extends Command
         }
 
         return null;
+    }
+
+    /**
+     * A short description of an archive, read from its manifest.
+     *
+     * @return array{name: string, created: string, source: string, database: string, storage: bool, size: string, readable: bool}
+     */
+    protected function describeArchive(string $file): array
+    {
+        $details = [
+            'name' => basename($file),
+            'created' => '—',
+            'source' => 'unreadable',
+            'database' => '',
+            'storage' => false,
+            'size' => $this->humanSize((int) filesize($file)),
+            'readable' => false,
+        ];
+
+        try {
+            $m = Archive::readManifest($file);
+        } catch (Throwable) {
+            return $details;
+        }
+
+        return [
+            ...$details,
+            'created' => (string) ($m['created_at'] ?? ''),
+            'source' => ($m['app']['env'] ?? '?').' @ '.($m['app']['host'] ?? '?'),
+            'database' => ($m['database']['name'] ?? '?').' ('.($m['database']['driver'] ?? '?').')',
+            'storage' => (bool) ($m['storage']['included'] ?? false),
+            'readable' => true,
+        ];
+    }
+
+    /**
+     * Remotes from clone.remotes (config and .env), keyed by name.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    protected function configuredRemotes(): array
+    {
+        return array_map(fn ($remote) => (array) $remote, (array) config('clone.remotes', []));
+    }
+
+    /** The remote used when none is named: clone.default_remote, or the only configured remote. */
+    protected function defaultRemoteName(): ?string
+    {
+        $remotes = $this->configuredRemotes();
+        $default = config('clone.default_remote');
+
+        if ($default) {
+            return (string) $default;
+        }
+
+        return count($remotes) === 1 ? (string) array_key_first($remotes) : null;
+    }
+
+    /** @param  array<string, mixed>  $remote */
+    protected function remoteTarget(array $remote): string
+    {
+        return (! empty($remote['user']) ? $remote['user'].'@' : '').($remote['host'] ?? '?');
     }
 
     protected function humanSize(int|float $bytes): string
